@@ -1,0 +1,41 @@
+name: sync-upstream
+
+on:
+  schedule:
+    - cron: "9 2 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sync from upstream
+        run: |
+          set -euo pipefail
+          git config user.name "mirror-sync[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/cachix/git-hooks.nix.git"
+          git fetch upstream --tags --force --prune
+
+          # Default branch: merge, not force-push, so this workflow file survives.
+          DEFAULT="$(git remote show upstream | sed -n 's/^  HEAD branch: //p')"
+          echo "syncing default branch: $DEFAULT"
+          if [ "$(git rev-parse --abbrev-ref HEAD)" != "$DEFAULT" ]; then
+            git checkout "$DEFAULT"
+          fi
+          git merge "upstream/$DEFAULT" --no-edit -X ours
+          git push
+
+          # Every other branch and all tags: exact mirror of upstream.
+          for ref in $(git for-each-ref --format='%(refname:short)' refs/remotes/upstream | grep -v '^upstream/HEAD$'); do
+            b="${ref#upstream/}"
+            [ "$b" = "$DEFAULT" ] && continue
+            git push origin --force "upstream/$b:refs/heads/$b"
+          done
+          git push origin --force --tags
